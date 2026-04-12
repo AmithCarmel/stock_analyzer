@@ -62,7 +62,7 @@ An AI-powered multi-agent stock analysis system that provides comprehensive insi
 ### Running the App
 
 ```bash
-python app.py
+streamlit run app.py
 ```
 
 ---
