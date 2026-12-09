@@ -1,6 +1,8 @@
 import numpy as np
 import yfinance as yf
 import pandas as pd
+
+from agents.market_data import get_history
 from datetime import datetime, timedelta
 
 class MLAgent:
@@ -109,18 +111,4 @@ class MLAgent:
             }
 
     def _fetch(self, symbol):
-        try:
-            hist = yf.Ticker(symbol).history(period='6mo')
-            if not hist.empty:
-                return hist
-        except Exception:
-            pass
-        try:
-            end   = datetime.now()
-            start = end - timedelta(days=180)
-            hist  = yf.download(symbol, start=start, end=end, progress=False, auto_adjust=True)
-            if not hist.empty:
-                return hist
-        except Exception:
-            pass
-        return None
+        return get_history(symbol)

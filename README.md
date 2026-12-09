@@ -23,7 +23,7 @@ agent     agent       agent         agent          model agent
               Compact JSON snapshot
                           ▼
                  LLM Analyst agent
-        (Ollama: Qwen 2.5 7B local · or Claude API)
+        (Ollama: Llama 3.2 local · or Claude API)
                           ▼
        Schema-validated investment memo (Pydantic):
    recommendation · conviction · horizon · bull/bear case
@@ -53,9 +53,17 @@ pip install torch --index-url https://download.pytorch.org/whl/cpu
 pip install -r Requirements.txt
 
 # Free local LLM: install Ollama from https://ollama.com, then
-ollama pull qwen2.5:7b                     # smaller/faster: llama3.2:3b
+ollama pull llama3.2                       # 3B, ~2 GB; larger/better: qwen2.5:7b
 
 streamlit run app.py
+```
+
+**Ollama inside WSL (Windows):** WSL shuts down shortly after its last process exits,
+which stops Ollama. Use the launcher, which keeps WSL alive and then starts the app:
+
+```
+run.bat                      # Command Prompt, or double-click it
+.\run.ps1                    # PowerShell; add -Model qwen2.5:7b for a bigger model
 ```
 
 FinBERT (~440 MB) downloads automatically on first run.
@@ -65,7 +73,7 @@ FinBERT (~440 MB) downloads automatically on first run.
 | Variable       | Default                  | Purpose                                  |
 |----------------|--------------------------|------------------------------------------|
 | `LLM_BACKEND`  | `ollama`                 | `ollama` (free, local) or `claude`       |
-| `OLLAMA_MODEL` | `qwen2.5:7b`             | Any model pulled into Ollama             |
+| `OLLAMA_MODEL` | `llama3.2`               | Any model pulled into Ollama             |
 | `OLLAMA_URL`   | `http://localhost:11434` | Ollama server                            |
 | `CLAUDE_MODEL` | `claude-opus-5-5`        | Used when `LLM_BACKEND=claude`           |
 

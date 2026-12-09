@@ -1,5 +1,7 @@
 import yfinance as yf
 import pandas as pd
+
+from agents.market_data import get_history
 import numpy as np
 from datetime import datetime, timedelta
 
@@ -75,21 +77,4 @@ class PriceAgent:
         return result
 
     def _fetch(self, symbol):
-        # Method 1: yfinance history
-        try:
-            hist = yf.Ticker(symbol).history(period=FETCH_PERIOD)
-            if not hist.empty:
-                return hist
-        except Exception:
-            pass
-        # Method 2: yfinance download
-        try:
-            end   = datetime.now()
-            start = end - timedelta(days=180)
-            hist  = yf.download(symbol, start=start, end=end,
-                                progress=False, auto_adjust=True)
-            if not hist.empty:
-                return hist
-        except Exception:
-            pass
-        return None
+        return get_history(symbol)

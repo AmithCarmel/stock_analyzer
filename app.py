@@ -99,7 +99,7 @@ with st.sidebar:
 st.markdown(f"""
 <div class="hero">
   <h1>📡 StockAI — Multi-Agent Analyzer</h1>
-  <p>Real-time intelligence · 5 specialized agents · {datetime.now().strftime("%Y-%m-%d %H:%M:%S")}</p>
+  <p>Real-time intelligence · 5 quant agents + LLM analyst · {datetime.now().strftime("%Y-%m-%d %H:%M:%S")}</p>
 </div>
 """, unsafe_allow_html=True)
 
@@ -108,7 +108,7 @@ st.markdown(f"""
 # ══════════════════════════════════════════════════════════════════════════════
 if "Single" in mode:
     sym = symbols[0]
-    with st.spinner(f"🤖 All 5 agents analyzing {sym}…"):
+    with st.spinner(f"🤖 All agents analyzing {sym}…"):
         try:
             pd_ = price_a.analyze(sym, timeframe)
             td_ = tech_a.analyze(sym, timeframe)
@@ -122,10 +122,10 @@ if "Single" in mode:
     # KPI row
     c1, c2, c3, c4, c5 = st.columns(5)
     with c1: st.metric("PRICE",       f"${pd_['current_price']:.2f}", f"{pd_['change_percent']:+.2f}%")
-    with c2: st.metric("TECH SIGNAL", td_['overall_signal'],          f"Strength {td_['signal_strength']}/100")
-    with c3: st.metric("ML PREDICT",  ml_['direction'],                f"{ml_['confidence']:.0f}% confident")
-    with c4: st.metric("SENTIMENT",   sd_['label'],                   f"Score {sd_['score']:.2f}")
-    with c5: st.metric("VOLUME",      pd_['volume_status'],            f"{pd_['volume']:,.0f}")
+    with c2: st.metric("TECH SIGNAL", td_['overall_signal'],          f"Strength {td_['signal_strength']}/100", delta_color="off")
+    with c3: st.metric("ML PREDICT",  ml_['direction'],                f"{ml_['confidence']:.0f}% confident", delta_color="off")
+    with c4: st.metric("SENTIMENT",   sd_['label'],                   f"Score {sd_['score']:+.2f}", delta_color="off")
+    with c5: st.metric("VOLUME",      pd_['volume_status'],            f"{pd_['volume']:,.0f}", delta_color="off")
 
     st.markdown("---")
 

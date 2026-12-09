@@ -21,7 +21,7 @@ from pydantic import BaseModel, Field, ValidationError
 
 DEFAULT_BACKEND = os.getenv("LLM_BACKEND", "ollama").lower()
 OLLAMA_URL      = os.getenv("OLLAMA_URL", "http://localhost:11434")
-OLLAMA_MODEL    = os.getenv("OLLAMA_MODEL", "qwen2.5:7b")
+OLLAMA_MODEL    = os.getenv("OLLAMA_MODEL", "llama3.2")
 CLAUDE_MODEL    = os.getenv("CLAUDE_MODEL", "claude-opus-5-5")
 
 SYSTEM_PROMPT = """You are a senior equity research analyst at an asset manager.
