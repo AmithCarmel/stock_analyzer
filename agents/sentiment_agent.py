@@ -1,7 +1,31 @@
-import requests
-from datetime import datetime, timedelta
-from textblob import TextBlob
+"""Sentiment Analysis Agent.
+
+Scores news headlines with FinBERT (ProsusAI/finbert), a BERT model fine-tuned
+on financial news (Financial PhraseBank). Compared with TextBlob's general
+word-list scoring, it recognises finance-specific negative/positive events
+("plunges after accounting irregularities": FinBERT -0.94, TextBlob 0.00) and
+keeps routine disclosures neutral.
+
+Known limitation: like most headline classifiers it keys on surface words, so
+comparative phrasing such as "fell less than feared" or "cuts losses" can be
+scored negative. The LLM analyst agent reads the headlines too and can
+correct for this.
+
+News sources, tried in order:
+  1. NewsAPI (if a key is configured)
+  2. Yahoo Finance via yfinance (free, no key)
+  3. Clearly-labelled demo headlines (last resort; flagged with is_demo=True)
+
+If FinBERT can't be loaded (e.g. torch not installed), it falls back to
+TextBlob and reports which model was used.
+"""
+
 import random
+from datetime import datetime, timedelta
+
+import requests
+
+FINBERT_MODEL = "ProsusAI/finbert"
 
 DEMO_HEADLINES = {
     'positive': [
@@ -27,32 +51,61 @@ DEMO_HEADLINES = {
     ]
 }
 
+_finbert = None          # loaded once per process (model is ~440 MB)
+_finbert_error = None
+
+
+def _load_finbert():
+    global _finbert, _finbert_error
+    if _finbert is None and _finbert_error is None:
+        try:
+            from transformers import pipeline
+            # top_k=None returns probabilities for all three labels
+            _finbert = pipeline("text-classification", model=FINBERT_MODEL, top_k=None)
+        except Exception as e:  # torch/transformers missing, no internet on first download, etc.
+            _finbert_error = str(e)
+    return _finbert
+
+
 class SentimentAgent:
     def __init__(self, news_api_key=None):
         self.name = "Sentiment Analysis Agent"
         self.api_key = news_api_key
 
+    # ── Scoring ────────────────────────────────────────────────────────────
+    def _score(self, texts):
+        """Return (scores in [-1, 1], model_name). Score = P(positive) - P(negative)."""
+        model = _load_finbert()
+        if model is not None:
+            outputs = model(texts, truncation=True, max_length=256, batch_size=8)
+            scores = []
+            for probs in outputs:
+                p = {d['label'].lower(): d['score'] for d in probs}
+                scores.append(p.get('positive', 0.0) - p.get('negative', 0.0))
+            return scores, "FinBERT"
+
+        from textblob import TextBlob
+        return [TextBlob(t).sentiment.polarity for t in texts], "TextBlob (FinBERT unavailable)"
+
+    # ── Main entry point ───────────────────────────────────────────────────
     def analyze(self, symbol):
-        articles = self._fetch_news(symbol)
+        articles, news_source = self._fetch_newsapi(symbol), "NewsAPI"
         if not articles:
-            articles = self._demo_news(symbol)
+            articles, news_source = self._fetch_yahoo(symbol), "Yahoo Finance"
+        is_demo = False
+        if not articles:
+            articles, news_source, is_demo = self._demo_news(symbol), "Demo (synthetic)", True
 
-        sentiments = []
-        processed  = []
+        texts = [f"{a.get('title') or ''}. {a.get('description') or ''}".strip(" .") for a in articles]
+        sentiments, model_name = self._score(texts)
 
-        for art in articles:
-            title = art.get('title', '') or ''
-            desc  = art.get('description', '') or ''
-            blob  = TextBlob(f"{title} {desc}")
-            score = blob.sentiment.polarity
-            sentiments.append(score)
-            processed.append({
-                'title':     title,
-                'source':    art.get('source', 'Demo'),
-                'date':      art.get('publishedAt', datetime.now().strftime('%Y-%m-%d')),
-                'url':       art.get('url', '#'),
-                'sentiment': score
-            })
+        processed = [{
+            'title':     a.get('title') or '',
+            'source':    a.get('source', 'Unknown'),
+            'date':      a.get('publishedAt', datetime.now().strftime('%Y-%m-%d')),
+            'url':       a.get('url', '#'),
+            'sentiment': s,
+        } for a, s in zip(articles, sentiments)]
 
         avg = sum(sentiments) / len(sentiments) if sentiments else 0
 
@@ -60,11 +113,11 @@ class SentimentAgent:
         elif avg < -0.15: label, signal = "Negative", "SELL"
         else:             label, signal = "Neutral",  "HOLD"
 
-        processed.sort(key=lambda x: abs(x['sentiment']), reverse=True)
+        if is_demo:
+            # Synthetic headlines carry no information; don't let them vote.
+            signal = "HOLD"
 
-        pos_count  = sum(1 for s in sentiments if s > 0.1)
-        neu_count  = sum(1 for s in sentiments if -0.1 <= s <= 0.1)
-        neg_count  = sum(1 for s in sentiments if s < -0.1)
+        processed.sort(key=lambda x: abs(x['sentiment']), reverse=True)
 
         return {
             'symbol':       symbol,
@@ -73,14 +126,18 @@ class SentimentAgent:
             'signal':       signal,
             'num_articles': len(articles),
             'headlines':    processed,
+            'model':        model_name,
+            'news_source':  news_source,
+            'is_demo':      is_demo,
             'distribution': {
-                'positive': pos_count,
-                'neutral':  neu_count,
-                'negative': neg_count,
+                'positive': sum(1 for s in sentiments if s > 0.1),
+                'neutral':  sum(1 for s in sentiments if -0.1 <= s <= 0.1),
+                'negative': sum(1 for s in sentiments if s < -0.1),
             }
         }
 
-    def _fetch_news(self, symbol):
+    # ── News sources ───────────────────────────────────────────────────────
+    def _fetch_newsapi(self, symbol):
         if not self.api_key or self.api_key == "YOUR_NEWS_API_KEY":
             return []
         try:
@@ -90,20 +147,53 @@ class SentimentAgent:
                 'sortBy': 'relevancy', 'pageSize': 20, 'apiKey': self.api_key
             }, timeout=5)
             if r.status_code == 200:
-                return r.json().get('articles', [])
+                return [{
+                    'title':       a.get('title'),
+                    'description': a.get('description'),
+                    'source':      (a.get('source') or {}).get('name', 'NewsAPI'),
+                    'publishedAt': (a.get('publishedAt') or '')[:10],
+                    'url':         a.get('url', '#'),
+                } for a in r.json().get('articles', [])]
         except Exception:
             pass
         return []
 
+    def _fetch_yahoo(self, symbol):
+        try:
+            import yfinance as yf
+            items = yf.Ticker(symbol).get_news(count=20)
+        except Exception:
+            return []
+
+        articles = []
+        for it in items or []:
+            c = it.get('content') or it  # newer yfinance nests under 'content'; older is flat
+            title = c.get('title')
+            if not title:
+                continue
+            provider = c.get('provider') or {}
+            url = (c.get('canonicalUrl') or {}).get('url') or c.get('link', '#')
+            date = (c.get('pubDate') or '')[:10]
+            if not date and c.get('providerPublishTime'):
+                date = datetime.fromtimestamp(c['providerPublishTime']).strftime('%Y-%m-%d')
+            articles.append({
+                'title':       title,
+                'description': c.get('summary') or '',
+                'source':      provider.get('displayName') or c.get('publisher', 'Yahoo Finance'),
+                'publishedAt': date or datetime.now().strftime('%Y-%m-%d'),
+                'url':         url,
+            })
+        return articles
+
     def _demo_news(self, symbol):
         articles = []
-        for category, headlines in DEMO_HEADLINES.items():
+        for headlines in DEMO_HEADLINES.values():
             for h in random.sample(headlines, 2):
                 articles.append({
                     'title':       f"{symbol} {h}",
-                    'description': f"Financial analysts discuss {symbol} performance and market outlook.",
-                    'source':      random.choice(['Reuters', 'Bloomberg', 'CNBC', 'WSJ']),
+                    'description': '',
+                    'source':      'Demo',
                     'publishedAt': (datetime.now() - timedelta(days=random.randint(0, 6))).strftime('%Y-%m-%d'),
-                    'url':         f"https://example.com/{symbol.lower()}-news"
+                    'url':         '#',
                 })
         return articles

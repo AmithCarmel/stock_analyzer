@@ -1,0 +1,17 @@
+# Python
+.venv/
+venv/
+__pycache__/
+*.pyc
+
+# Secrets
+.env
+.streamlit/secrets.toml
+
+# Generated artifacts
+logs/
+*.pkl
+
+# OS / editor
+.DS_Store
+.vscode/

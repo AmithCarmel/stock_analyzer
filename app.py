@@ -43,9 +43,10 @@ def load_agents():
     from agents.fundamental_agent import FundamentalAgent
     from agents.sentiment_agent   import SentimentAgent
     from agents.ml_agent          import MLAgent
-    return PriceAgent(), TechnicalAgent(), FundamentalAgent(), SentimentAgent(), MLAgent()
+    from agents.llm_agent         import LLMAnalystAgent
+    return PriceAgent(), TechnicalAgent(), FundamentalAgent(), SentimentAgent(), MLAgent(), LLMAnalystAgent()
 
-price_a, tech_a, fund_a, sent_a, ml_a = load_agents()
+price_a, tech_a, fund_a, sent_a, ml_a, llm_a = load_agents()
 
 # ── Helpers ──────────────────────────────────────────────────────────────────
 PLOT_LAYOUT = dict(
@@ -91,7 +92,7 @@ with st.sidebar:
     auto_refresh = st.checkbox("Auto-refresh (60s)", value=False)
     st.markdown("---")
     st.markdown("**ACTIVE AGENTS**")
-    for lbl in ["Price Monitor","Technical TA","Fundamental","Sentiment NLP","ML Predictor"]:
+    for lbl in ["Price Monitor","Technical TA","Fundamental","FinBERT Sentiment","ML Predictor","LLM Analyst"]:
         st.markdown(f'<div class="agent-pill">{lbl}</div>', unsafe_allow_html=True)
 
 # ── Header ────────────────────────────────────────────────────────────────────
@@ -184,7 +185,7 @@ if "Single" in mode:
 
     # ── Tabs ───────────────────────────────────────────────────────────────
     st.markdown("---")
-    tab1, tab2, tab3, tab4, tab5 = st.tabs(["📐 Technical","💰 Fundamental","📰 Sentiment","🤖 ML Detail","🎯 Consensus"])
+    tab1, tab2, tab3, tab4, tab5, tab6 = st.tabs(["📐 Technical","💰 Fundamental","📰 Sentiment","🤖 ML Detail","🎯 Consensus","🧠 LLM Analyst"])
 
     with tab1:
         col1, col2 = st.columns(2)
@@ -266,6 +267,9 @@ if "Single" in mode:
         c1.metric("Sentiment Score", f"{sd_['score']:.2f}")
         c2.metric("Label", sd_['label'])
         c3.metric("Articles", sd_['num_articles'])
+        st.caption(f"Model: {sd_.get('model','?')} · News source: {sd_.get('news_source','?')}")
+        if sd_.get('is_demo'):
+            st.warning("No live news available, so these are synthetic demo headlines. They are excluded from the consensus vote.")
 
         dist = sd_['distribution']
         fig_sent = go.Figure(go.Bar(
@@ -374,6 +378,53 @@ if "Single" in mode:
               <span style="font-family:'Space Mono',monospace;font-size:0.8rem;color:#8ab0c8;">{agent}</span>
               <span style="font-family:'Space Mono',monospace;font-size:0.85rem;color:{sc};font-weight:700;">{ic} {sig}</span>
             </div>""", unsafe_allow_html=True)
+
+    with tab6:
+        st.markdown("**LLM Analyst Agent** — Claude reads all five agents' outputs and writes a structured investment memo.")
+        st.caption(f"Backend: {llm_a.backend_name} · runs on demand · educational tool, not investment advice.")
+
+        memo_key = f"llm_memo_{sym}_{timeframe}"
+        if st.button("🧠 Generate investment memo", key=f"btn_{memo_key}"):
+            with st.spinner("LLM analyst is reviewing the agents' outputs…"):
+                st.session_state[memo_key] = llm_a.analyze(sym, pd_, td_, fd_, sd_, ml_)
+
+        result = st.session_state.get(memo_key)
+        if result is None:
+            st.info("Press the button to generate a memo for this ticker.")
+        elif not result['ok']:
+            st.error(result['error'])
+        else:
+            memo = result['memo']
+            mc = "#00ff88" if memo.recommendation=="BUY" else "#ff4466" if memo.recommendation=="SELL" else "#ffaa00"
+            st.markdown(f"""
+            <div style="text-align:center;padding:1.5rem;background:#0d1a2a;border:2px solid {mc};border-radius:12px;margin-bottom:1rem;">
+              <div style="font-family:'Space Mono',monospace;font-size:0.7rem;color:#4a7090;letter-spacing:4px;">LLM RECOMMENDATION</div>
+              <div style="font-family:'Space Mono',monospace;font-size:2.4rem;color:{mc};font-weight:700;">{memo.recommendation}</div>
+              <div style="font-family:'Space Mono',monospace;font-size:0.8rem;color:#8ab0c8;">
+                Conviction: {memo.conviction} · Horizon: {memo.time_horizon.replace('_',' ').title()}</div>
+            </div>""", unsafe_allow_html=True)
+            st.markdown(f"**Executive summary.** {memo.summary}")
+
+            b1, b2 = st.columns(2)
+            with b1:
+                st.markdown("#### 🟢 Bull case")
+                for x in memo.bull_case: st.markdown(f"- {x}")
+            with b2:
+                st.markdown("#### 🔴 Bear case")
+                for x in memo.bear_case: st.markdown(f"- {x}")
+
+            st.markdown("#### ⚠️ Key risks")
+            for x in memo.key_risks: st.markdown(f"- {x}")
+            st.markdown("#### ⚖️ Where the agents disagree")
+            for x in memo.agent_conflicts: st.markdown(f"- {x}")
+            if memo.data_quality_notes:
+                st.markdown("#### 🧪 Data-quality notes")
+                for x in memo.data_quality_notes: st.markdown(f"- {x}")
+
+            u = result['usage']
+            st.caption(f"Model: {result['model']} · {u['input_tokens']:,} input / {u['output_tokens']:,} output tokens")
+            with st.expander("Input sent to the LLM"):
+                st.json(result['snapshot'])
 
 # ══════════════════════════════════════════════════════════════════════════════
 #  SCREENER MODE

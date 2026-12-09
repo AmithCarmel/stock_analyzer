@@ -1,6 +1,15 @@
 import yfinance as yf
 import pandas as pd
 
+def _f(info, key):
+    """Read a numeric field from yfinance; missing or None becomes 0.0."""
+    v = info.get(key)
+    try:
+        return float(v) if v is not None else 0.0
+    except (TypeError, ValueError):
+        return 0.0
+
+
 class FundamentalAgent:
     """Agent for fundamental analysis"""
 
@@ -17,23 +26,25 @@ class FundamentalAgent:
             info = stock.info
 
             # Extract key metrics
-            market_cap = info.get('marketCap', 0)
-            pe_ratio = info.get('trailingPE', 0)
-            forward_pe = info.get('forwardPE', 0)
-            peg_ratio = info.get('pegRatio', 0)
-            price_to_book = info.get('priceToBook', 0)
+            market_cap = _f(info, 'marketCap')
+            pe_ratio = _f(info, 'trailingPE')
+            forward_pe = _f(info, 'forwardPE')
+            peg_ratio = _f(info, 'pegRatio')
+            price_to_book = _f(info, 'priceToBook')
 
-            eps = info.get('trailingEps', 0)
-            revenue = info.get('totalRevenue', 0)
-            profit_margin = info.get('profitMargins', 0)
+            eps = _f(info, 'trailingEps')
+            revenue = _f(info, 'totalRevenue')
+            profit_margin = _f(info, 'profitMargins')
 
-            dividend_yield = info.get('dividendYield', 0) * 100 if info.get('dividendYield') else 0
-            dividend_rate = info.get('dividendRate', 0)
+            # Yield = annual dividend / price. Computed directly because yfinance has
+            # changed the units of its 'dividendYield' field between versions.
+            current_price = _f(info, 'currentPrice')
+            dividend_rate = _f(info, 'dividendRate')
+            dividend_yield = (dividend_rate / current_price * 100) if current_price > 0 else 0.0
 
             # 52-week metrics
-            fifty_two_week_high = info.get('fiftyTwoWeekHigh', 0)
-            fifty_two_week_low = info.get('fiftyTwoWeekLow', 0)
-            current_price = info.get('currentPrice', 0)
+            fifty_two_week_high = _f(info, 'fiftyTwoWeekHigh')
+            fifty_two_week_low = _f(info, 'fiftyTwoWeekLow')
 
             if fifty_two_week_high > 0:
                 percent_from_high = ((current_price - fifty_two_week_high) / fifty_two_week_high) * 100
@@ -41,18 +52,21 @@ class FundamentalAgent:
                 percent_from_high = 0
 
             # Financial health
-            debt_to_equity = info.get('debtToEquity', 0)
-            current_ratio = info.get('currentRatio', 0)
-            roe = info.get('returnOnEquity', 0)
-            roa = info.get('returnOnAssets', 0)
+            # yfinance reports debt/equity as a percentage (84.3 means 0.84x); convert to a ratio.
+            # None for many banks, whose balance sheets make D/E not meaningful.
+            de_raw = info.get('debtToEquity')
+            debt_to_equity = float(de_raw) / 100 if de_raw is not None else None
+            current_ratio = _f(info, 'currentRatio')
+            roe = _f(info, 'returnOnEquity')
+            roa = _f(info, 'returnOnAssets')
 
             # Growth metrics
-            revenue_growth = info.get('revenueGrowth', 0)
-            earnings_growth = info.get('earningsGrowth', 0)
+            revenue_growth = _f(info, 'revenueGrowth')
+            earnings_growth = _f(info, 'earningsGrowth')
 
             # Analyst recommendations
             recommendation = info.get('recommendationKey', 'hold')
-            target_price = info.get('targetMeanPrice', current_price)
+            target_price = _f(info, 'targetMeanPrice') or current_price
 
             # Valuation assessment
             sector_pe = 20  # Industry average (simplified)
@@ -92,7 +106,7 @@ class FundamentalAgent:
             # Financial health
             if current_ratio > 1.5:
                 score += 1
-            if debt_to_equity < 1:
+            if debt_to_equity is not None and debt_to_equity < 1:
                 score += 1
 
             if score >= 4:
