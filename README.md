@@ -30,6 +30,20 @@ agent     agent       agent         agent          model agent
          key risks · agent conflicts · data-quality notes
 ```
 
+## Screenshots
+
+<img width="1918" height="796" alt="image" src="https://github.com/user-attachments/assets/deefd945-5bed-4cc7-9eea-ef7ca34cbe63" />
+
+<img width="1829" height="298" alt="image" src="https://github.com/user-attachments/assets/6e298e8c-39d1-48b1-8503-b7bd49767b7b" />
+
+<img width="1683" height="399" alt="image" src="https://github.com/user-attachments/assets/8cff93da-4557-4049-9002-ba16a73958b5" />
+
+<img width="1683" height="458" alt="image" src="https://github.com/user-attachments/assets/f2c5553b-7132-4983-85a3-615ef23f66e4" />
+
+<img width="1917" height="707" alt="image" src="https://github.com/user-attachments/assets/d2a15411-0d30-464c-83bb-50327417cd50" />
+
+<img width="1668" height="340" alt="image" src="https://github.com/user-attachments/assets/1b31507d-40a7-4b0c-ba0d-4816d8aa9869" />
+
 ## Features
 
 - **LLM analyst agent** ([agents/llm_agent.py](agents/llm_agent.py)): weighs conflicting agent
@@ -85,3 +99,12 @@ The Claude backend needs `ant auth login` or `ANTHROPIC_API_KEY`.
 - Headline-level sentiment (FinBERT included) can misread comparative phrasing such as
   "fell less than feared".
 - Fundamental thresholds (e.g. sector P/E of 20) are simplified and not sector-specific.
+
+## License
+
+This project is licensed under the MIT License.
+
+## Author
+
+**AmithCarmel**
+GitHub: [@AmithCarmel](https://github.com/AmithCarmel)
