@@ -276,6 +276,61 @@ def find_unsupported_numbers(memo: "InvestmentMemo", snapshot: dict) -> list:
     return flagged
 
 
+# Minimum/maximum items per list section. Enforced by Ollama's constrained
+# decoding (via the JSON schema) and re-checked in code for every backend.
+SECTION_LIMITS = {"bull_case": (2, 4), "bear_case": (2, 4), "key_risks": (2, 4),
+                  "agent_conflicts": (1, 3), "data_quality_notes": (0, 3)}
+
+
+def memo_json_schema() -> dict:
+    """InvestmentMemo's JSON schema with item-count limits added."""
+    schema = InvestmentMemo.model_json_schema()
+    for name, (lo, hi) in SECTION_LIMITS.items():
+        schema["properties"][name]["minItems"] = lo
+        schema["properties"][name]["maxItems"] = hi
+    return schema
+
+
+def missing_sections(memo: "InvestmentMemo") -> list:
+    return [name for name, (lo, _) in SECTION_LIMITS.items() if len(getattr(memo, name)) < lo]
+
+
+def agent_votes(snapshot: dict) -> dict:
+    """Each quantitative agent's call as BUY/HOLD/SELL. Demo sentiment does not vote."""
+    ml_dir = snapshot["ml_agent"].get("direction")
+    votes = {
+        "Price": snapshot["price_agent"].get("signal"),
+        "Technical": snapshot["technical_agent"].get("signal"),
+        "Fundamental": snapshot["fundamental_agent"].get("signal"),
+        "Momentum model": {"UP": "BUY", "DOWN": "SELL"}.get(ml_dir, "HOLD"),
+    }
+    if not snapshot["sentiment_agent"].get("is_demo_data"):
+        votes["Sentiment"] = snapshot["sentiment_agent"].get("signal")
+    return {k: v for k, v in votes.items() if v in ("BUY", "HOLD", "SELL")}
+
+
+def apply_conviction_guardrail(memo: "InvestmentMemo", snapshot: dict) -> "InvestmentMemo":
+    """Cap conviction by how many agents actually agree with the recommendation.
+
+    HIGH needs >= 80% agreement, MEDIUM >= 50%; otherwise LOW. Conviction is
+    only ever lowered, and the memo says so, so the adjustment is transparent.
+    """
+    votes = agent_votes(snapshot)
+    if not votes:
+        return memo
+    agree = sum(v == memo.recommendation for v in votes.values())
+    share = agree / len(votes)
+    allowed = "HIGH" if share >= 0.8 else "MEDIUM" if share >= 0.5 else "LOW"
+    order = {"LOW": 0, "MEDIUM": 1, "HIGH": 2}
+    if order[memo.conviction] > order[allowed]:
+        note = (f"Conviction lowered from {memo.conviction} to {allowed} by rule: only {agree} of "
+                f"{len(votes)} agents agree with {memo.recommendation} "
+                f"({', '.join(f'{k} {v}' for k, v in votes.items())}).")
+        memo = memo.model_copy(update={"conviction": allowed,
+                                       "data_quality_notes": [*memo.data_quality_notes, note]})
+    return memo
+
+
 # ── Backends ────────────────────────────────────────────────────────────────
 # Each backend takes (system, user) prompts and returns
 # {'ok': True, 'memo': InvestmentMemo, 'model': str, 'usage': {...}} or {'ok': False, 'error': str}.
@@ -297,7 +352,7 @@ class OllamaBackend:
             ],
             "stream": False,
             # Constrained decoding: Ollama forces the output to match this JSON schema.
-            "format": InvestmentMemo.model_json_schema(),
+            "format": memo_json_schema(),
             "options": {
                 "temperature": 0.2,
                 "num_predict": 900,   # cap memo length: faster, and the schema needs ~300-600 tokens
@@ -412,9 +467,21 @@ class LLMAnalystAgent:
         )
         try:
             result = self.backend.generate(SYSTEM_PROMPT, user_msg)
+            # Small models sometimes leave a section empty; ask once more, naming it.
+            if result.get("ok") and missing_sections(result["memo"]):
+                gaps = missing_sections(result["memo"])
+                retry = self.backend.generate(
+                    SYSTEM_PROMPT,
+                    user_msg + "\n\nImportant: your previous answer left these sections empty or too short: "
+                    + ", ".join(gaps) + ". Each must have at least two items grounded in the data.")
+                if retry.get("ok") and len(missing_sections(retry["memo"])) < len(gaps):
+                    result = retry
         except Exception as e:  # e.g. Claude backend with no credentials configured at all
             result = {"ok": False, "error": f"{self.backend_name} backend failed: {e}"}
         result["snapshot"] = snapshot
         if result.get("ok"):
+            # Fact-check the model's own text before the guardrail appends its note.
             result["unsupported_numbers"] = find_unsupported_numbers(result["memo"], snapshot)
+            result["memo"] = apply_conviction_guardrail(result["memo"], snapshot)
+            result["missing_sections"] = missing_sections(result["memo"])
         return result

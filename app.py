@@ -395,6 +395,7 @@ if "Single" in mode:
             st.error(result['error'])
         else:
             memo = result['memo']
+            esc = lambda x: x.replace("$", r"\$")   # "$" pairs would render as LaTeX math
             mc = "#00ff88" if memo.recommendation=="BUY" else "#ff4466" if memo.recommendation=="SELL" else "#ffaa00"
             st.markdown(f"""
             <div style="text-align:center;padding:1.5rem;background:#0d1a2a;border:2px solid {mc};border-radius:12px;margin-bottom:1rem;">
@@ -403,24 +404,27 @@ if "Single" in mode:
               <div style="font-family:'Space Mono',monospace;font-size:0.8rem;color:#8ab0c8;">
                 Conviction: {memo.conviction} · Horizon: {memo.time_horizon.replace('_',' ').title()}</div>
             </div>""", unsafe_allow_html=True)
-            st.markdown(f"**Executive summary.** {memo.summary}")
+            st.markdown(f"**Executive summary.** {esc(memo.summary)}")
 
             b1, b2 = st.columns(2)
             with b1:
                 st.markdown("#### 🟢 Bull case")
-                for x in memo.bull_case: st.markdown(f"- {x}")
+                for x in memo.bull_case: st.markdown(f"- {esc(x)}")
             with b2:
                 st.markdown("#### 🔴 Bear case")
-                for x in memo.bear_case: st.markdown(f"- {x}")
+                for x in memo.bear_case: st.markdown(f"- {esc(x)}")
 
             st.markdown("#### ⚠️ Key risks")
-            for x in memo.key_risks: st.markdown(f"- {x}")
+            for x in memo.key_risks: st.markdown(f"- {esc(x)}")
             st.markdown("#### ⚖️ Where the agents disagree")
-            for x in memo.agent_conflicts: st.markdown(f"- {x}")
+            for x in memo.agent_conflicts: st.markdown(f"- {esc(x)}")
             if memo.data_quality_notes:
                 st.markdown("#### 🧪 Data-quality notes")
-                for x in memo.data_quality_notes: st.markdown(f"- {x}")
+                for x in memo.data_quality_notes: st.markdown(f"- {esc(x)}")
 
+            if result.get('missing_sections'):
+                st.warning(f"The model left these sections short: {', '.join(result['missing_sections'])}. "
+                           "A larger model (e.g. qwen2.5:7b) follows the format more reliably.")
             unsupported = result.get('unsupported_numbers', [])
             if unsupported:
                 st.warning("🔎 Fact-check: these numbers in the memo do not appear in the input data "
