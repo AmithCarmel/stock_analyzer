@@ -421,6 +421,13 @@ if "Single" in mode:
                 st.markdown("#### 🧪 Data-quality notes")
                 for x in memo.data_quality_notes: st.markdown(f"- {x}")
 
+            unsupported = result.get('unsupported_numbers', [])
+            if unsupported:
+                st.warning("🔎 Fact-check: these numbers in the memo do not appear in the input data "
+                           f"and may be hallucinated: {', '.join(unsupported)}")
+            else:
+                st.success("🔎 Fact-check: every number in the memo matches the input data.")
+
             u = result['usage']
             st.caption(f"Model: {result['model']} · {u['input_tokens']:,} input / {u['output_tokens']:,} output tokens")
             with st.expander("Input sent to the LLM"):

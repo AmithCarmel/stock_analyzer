@@ -6,7 +6,7 @@ Backends (choose with the LLM_BACKEND environment variable):
   - "claude":           Claude via the Anthropic API (needs credentials).
 
 Takes the outputs of the five quantitative agents (price, technical,
-fundamental, sentiment, ML) and asks Claude to reason over them like a
+fundamental, sentiment, ML) and asks an LLM to reason over them like a
 buy-side equity analyst. The model must answer in a fixed Pydantic schema
 (structured outputs), so the dashboard can render the memo without having to
 parse free text.
@@ -14,6 +14,7 @@ parse free text.
 
 import json
 import os
+import re
 from typing import List, Literal
 
 import requests
@@ -25,22 +26,35 @@ OLLAMA_MODEL    = os.getenv("OLLAMA_MODEL", "llama3.2")
 CLAUDE_MODEL    = os.getenv("CLAUDE_MODEL", "claude-opus-5-5")
 
 SYSTEM_PROMPT = """You are a senior equity research analyst at an asset manager.
-You receive the outputs of five automated analysis agents for one stock:
-price action, technical indicators, fundamentals, news sentiment, and a
-rule-based momentum model. Write a concise investment memo.
+You receive the outputs of five automated analysis agents for one stock
+(price action, technical indicators, fundamentals, news sentiment, and a
+rule-based momentum model), plus "precomputed_interpretations": facts that
+were calculated in code. Write a concise investment memo.
 
-How to reason:
-- Weigh the agents against each other; do not just count votes. Explain where
-  they agree and where they conflict (e.g. strong momentum but stretched
-  valuation).
-- Ground every claim in the numbers you were given. Do not invent figures,
-  news, or events that are not in the input.
-- Treat missing or zero values as "unavailable", not as real data.
-- If sentiment is marked as demo data, say it is not reliable and give it no weight.
-- Think about risk the way a portfolio manager would: volatility, drawdown
-  from the 52-week high, leverage (debt/equity), liquidity (current ratio),
-  and valuation risk.
-- Keep each list item to one sentence.
+Rules:
+1. Cite numbers. Every bull_case, bear_case and key_risks item must name at
+   least one specific metric with its value from the input, e.g.
+   "P/E of 39.4 is well above the simplified sector average of 20".
+2. Use only the input. Do not invent figures, news, events, or comparisons
+   (such as "historical average") that are not in the input.
+3. Trust precomputed_interpretations. They are already correct (for example
+   which RSI zone the stock is in, whether MACD is above its signal line).
+   Do not re-derive them differently.
+4. Be consistent. State each agent's output exactly as given (e.g. if the
+   momentum model says SIDEWAYS, never call it upward). No item may contradict
+   another item or the summary. A strength (e.g. low leverage) belongs in
+   bull_case, never in bear_case or key_risks, and vice versa.
+5. Missing values (null or 0 for ratios) are "unavailable", not real data.
+6. If sentiment is_demo_data is true, say so once in data_quality_notes and give
+   sentiment no weight anywhere else.
+7. Weigh the agents; do not just count votes. In agent_conflicts, name the two
+   agents, what each says, and which you weight more and why.
+8. key_risks: consider, where data exists, valuation (P/E, forward P/E, PEG,
+   P/B), leverage (debt/equity), liquidity (current ratio), distance from the
+   52-week high, and weak or conflicting technical signals.
+9. Conviction: HIGH only if most agents and the fundamentals point the same
+   way; LOW if they conflict or key data is missing.
+10. One sentence per list item. Plain, professional language.
 
 This is an educational tool, not investment advice."""
 
@@ -127,9 +141,12 @@ def build_snapshot(symbol, price, technical, fundamental, sentiment, ml):
             "is_demo_data": sentiment.get("is_demo", False),
             "model": sentiment.get("model"),
             "news_source": sentiment.get("news_source"),
-            "top_headlines": [
-                {"title": h.get("title"), "score": _num(h.get("sentiment"), 2)} for h in headlines[:8]
-            ],
+            # Synthetic headlines are never shown to the LLM: a small model will quote
+            # them as facts even when told not to, so the rule is enforced in code.
+            "top_headlines": (
+                "withheld: demo data" if sentiment.get("is_demo") else
+                [{"title": h.get("title"), "score": _num(h.get("sentiment"), 2)} for h in headlines[:8]]
+            ),
         },
         "ml_agent": {
             "direction": ml.get("direction"),
@@ -138,6 +155,125 @@ def build_snapshot(symbol, price, technical, fundamental, sentiment, ml):
             "features": ml.get("features", {}),
         },
     }
+
+
+def derive_facts(snap: dict) -> list:
+    """Interpret the raw numbers in code, so a small LLM does not have to.
+
+    Small models often get comparisons wrong (e.g. calling RSI 52 "overbought");
+    doing the comparison deterministically and handing over the conclusion
+    removes that whole class of error.
+    """
+    t, f, p, m = snap["technical_agent"], snap["fundamental_agent"], snap["price_agent"], snap["ml_agent"]
+    facts = []
+
+    rsi = t.get("rsi_14")
+    if rsi is not None:
+        zone = "overbought (above 70)" if rsi > 70 else "oversold (below 30)" if rsi < 30 else "neutral zone (between 30 and 70)"
+        facts.append(f"RSI(14) is {rsi}: {zone}.")
+    if t.get("macd") is not None and t.get("macd_signal") is not None:
+        rel = "above" if t["macd"] > t["macd_signal"] else "below"
+        tone = "bullish" if rel == "above" else "bearish"
+        facts.append(f"MACD ({t['macd']}) is {rel} its signal line ({t['macd_signal']}): short-term momentum is {tone}.")
+    price, s20, s50 = p.get("current_price"), t.get("sma_20"), t.get("sma_50")
+    if price and s20 and s50:
+        facts.append(f"Price {price} is {'above' if price > s20 else 'below'} the 20-day SMA ({s20}) "
+                     f"and {'above' if price > s50 else 'below'} the 50-day SMA ({s50}); "
+                     f"the 20-day SMA is {'above' if s20 > s50 else 'below'} the 50-day (short-term trend {'up' if s20 > s50 else 'down'}).")
+    bu, bl = t.get("bollinger_upper"), t.get("bollinger_lower")
+    if price and bu and bl:
+        pos = "above the upper band" if price > bu else "below the lower band" if price < bl else "inside the Bollinger Bands"
+        facts.append(f"Price is {pos} ({bl} to {bu}).")
+    if p.get("change_percent") is not None:
+        facts.append(f"Latest daily change is {p['change_percent']}%, a single-day move (not a trend on its own).")
+
+    pe, fpe = f.get("pe_ratio"), f.get("forward_pe")
+    if pe:
+        facts.append(f"Trailing P/E is {pe} versus a simplified sector average of 20 "
+                     f"({'above' if pe > 20 else 'below'}); the fundamental agent rates valuation '{f.get('valuation')}'.")
+    if pe and fpe:
+        facts.append(f"Forward P/E ({fpe}) is {'below' if fpe < pe else 'above'} trailing P/E ({pe}): "
+                     f"earnings are expected to {'grow' if fpe < pe else 'shrink'}.")
+    peg = f.get("peg_ratio")
+    if peg:
+        facts.append(f"PEG ratio is {peg} ({'above 2, expensive relative to growth' if peg > 2 else 'below 1, cheap relative to growth' if peg < 1 else 'between 1 and 2, roughly fair for its growth'}).")
+    cr = f.get("current_ratio")
+    if cr:
+        facts.append(f"Current ratio is {cr} ({'below 1, weak short-term liquidity' if cr < 1 else 'between 1 and 1.5, thin liquidity cushion' if cr < 1.5 else 'above 1.5, comfortable liquidity'}).")
+    de = f.get("debt_to_equity")
+    facts.append(f"Debt/equity is {de}x ({'high leverage' if de > 2 else 'moderate leverage' if de > 1 else 'low leverage'})."
+                 if de is not None else "Debt/equity is unavailable (common for banks).")
+    if f.get("pct_from_52w_high") is not None:
+        facts.append(f"Price is {abs(f['pct_from_52w_high'])}% below its 52-week high.")
+    tgt = f.get("analyst_target_price")
+    if price and tgt:
+        up = round((tgt - price) / price * 100, 1)
+        facts.append(f"Analyst mean target {tgt} implies {up}% {'upside' if up >= 0 else 'downside'}; consensus rating is '{f.get('analyst_consensus')}'.")
+    mc = f.get("market_cap")
+    if mc:
+        facts.append(f"Market cap is ${mc / 1e9:,.1f} billion.")
+
+    facts.append(f"Momentum model output is {m.get('direction')} with {m.get('confidence_pct')}% confidence.")
+    facts.append(f"Technical agent signal is {t.get('signal')} with strength {t.get('signal_strength_0_100')}/100.")
+    return facts
+
+
+# Numbers a memo may legitimately use without them appearing in the data:
+# indicator thresholds and window lengths referenced in the prompt or facts.
+_ALLOWED_CONSTANTS = {0, 1, 1.5, 2, 9, 12, 14, 20, 26, 30, 50, 52, 70, 100}
+_NUM_RE = re.compile(r"(?<![A-Za-z_\d.])-?\d[\d,]*(?:\.\d+)?")
+
+
+def _collect_numbers(obj, out):
+    if isinstance(obj, bool) or obj is None:
+        return
+    if isinstance(obj, (int, float)):
+        out.append(float(obj))
+    elif isinstance(obj, str):
+        for tok in _NUM_RE.findall(obj):
+            try:
+                out.append(float(tok.replace(",", "")))
+            except ValueError:
+                pass
+    elif isinstance(obj, dict):
+        for v in obj.values():
+            _collect_numbers(v, out)
+    elif isinstance(obj, (list, tuple)):
+        for v in obj:
+            _collect_numbers(v, out)
+
+
+def find_unsupported_numbers(memo: "InvestmentMemo", snapshot: dict) -> list:
+    """Fact-check: return numbers in the memo that appear nowhere in the input.
+
+    A cheap hallucination detector. A number passes if it matches an input
+    value within rounding tolerance (also allowing percent/ratio scaling),
+    or is a standard indicator threshold.
+    """
+    source = []
+    _collect_numbers(snapshot, source)
+    texts = [memo.summary, *memo.bull_case, *memo.bear_case, *memo.key_risks,
+             *memo.agent_conflicts, *memo.data_quality_notes]
+
+    def supported(n):
+        if abs(n) in _ALLOWED_CONSTANTS:
+            return True
+        for v in source:
+            for cand in (v, v * 100, v / 100, -v):
+                if abs(n - cand) <= max(0.051, 0.011 * abs(cand)):
+                    return True
+        return False
+
+    flagged = []
+    for text in texts:
+        for tok in _NUM_RE.findall(text):
+            try:
+                n = float(tok.replace(",", ""))
+            except ValueError:
+                continue
+            if not supported(n) and tok not in flagged:
+                flagged.append(tok)
+    return flagged
 
 
 # ── Backends ────────────────────────────────────────────────────────────────
@@ -162,7 +298,12 @@ class OllamaBackend:
             "stream": False,
             # Constrained decoding: Ollama forces the output to match this JSON schema.
             "format": InvestmentMemo.model_json_schema(),
-            "options": {"temperature": 0.2},
+            "options": {
+                "temperature": 0.2,
+                "num_predict": 900,   # cap memo length: faster, and the schema needs ~300-600 tokens
+                "num_ctx": 4096,
+            },
+            "keep_alive": "30m",      # keep the model in RAM between memos (skips the reload)
         }
         try:
             r = requests.post(f"{self.url}/api/chat", json=payload, timeout=self.timeout)
@@ -263,6 +404,7 @@ class LLMAnalystAgent:
 
     def analyze(self, symbol, price, technical, fundamental, sentiment, ml) -> dict:
         snapshot = build_snapshot(symbol, price, technical, fundamental, sentiment, ml)
+        snapshot["precomputed_interpretations"] = derive_facts(snapshot)
         user_msg = (
             f"Agent outputs for {symbol}:\n\n"
             f"```json\n{json.dumps(snapshot, indent=2, default=str)}\n```\n\n"
@@ -273,4 +415,6 @@ class LLMAnalystAgent:
         except Exception as e:  # e.g. Claude backend with no credentials configured at all
             result = {"ok": False, "error": f"{self.backend_name} backend failed: {e}"}
         result["snapshot"] = snapshot
+        if result.get("ok"):
+            result["unsupported_numbers"] = find_unsupported_numbers(result["memo"], snapshot)
         return result
