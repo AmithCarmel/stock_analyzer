@@ -58,29 +58,90 @@ agent     agent       agent         agent          model agent
 - **Technicals**: RSI(14), MACD, SMA 20/50, Bollinger Bands, candlestick charts.
 - **Screener mode**: run all agents across a watch-list with filters.
 
-## Setup
+## Run it locally
+
+### Prerequisites
+
+- **Python 3.10+** (developed on 3.12)
+- **Git**
+- **Ollama** for the free local LLM: <https://ollama.com>. On Windows, the native installer
+  or Ollama inside WSL both work.
+- About **4 GB of free disk space** (CPU PyTorch + FinBERT + the Llama 3.2 model)
+- No GPU and no API keys needed
+
+### 1. Clone the repository
 
 ```bash
+git clone https://github.com/AmithCarmel/stock_analyzer.git
+cd stock_analyzer
+```
+
+### 2. Create a virtual environment and install dependencies
+
+**Windows (PowerShell):**
+```powershell
 python -m venv .venv
-.venv\Scripts\activate                     # macOS/Linux: source .venv/bin/activate
+.venv\Scripts\activate
 pip install torch --index-url https://download.pytorch.org/whl/cpu
 pip install -r Requirements.txt
-
-# Free local LLM: install Ollama from https://ollama.com, then
-ollama pull llama3.2                       # 3B, ~2 GB; larger/better: qwen2.5:7b
-
-streamlit run app.py
 ```
 
-**Ollama inside WSL (Windows):** WSL shuts down shortly after its last process exits,
-which stops Ollama. Use the launcher, which keeps WSL alive and then starts the app:
-
+**macOS / Linux:**
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+pip install torch --index-url https://download.pytorch.org/whl/cpu
+pip install -r Requirements.txt
 ```
-run.bat                      # Command Prompt, or double-click it
-.\run.ps1                    # PowerShell; add -Model qwen2.5:7b for a bigger model
+
+The CPU build of PyTorch is about 200 MB; the default build bundles CUDA and is several GB.
+
+### 3. Download the local LLM (one time)
+
+```bash
+ollama pull llama3.2        # 3B model, ~2 GB
+# optional, better reasoning but ~2x slower:
+ollama pull qwen2.5:7b      # ~4.7 GB
 ```
 
-FinBERT (~440 MB) downloads automatically on first run.
+If Ollama is installed inside WSL, run these inside WSL, e.g.
+`wsl -d Ubuntu-22.04 -- ollama pull llama3.2`.
+
+### 4. Start the dashboard
+
+| Your setup | Command |
+|---|---|
+| Ollama installed natively (Windows/macOS/Linux) | `streamlit run app.py` |
+| Ollama inside WSL, from PowerShell | `.\run.ps1` |
+| Ollama inside WSL, from Command Prompt (or double-click) | `run.bat` |
+
+WSL shuts itself down a few seconds after its last process exits, which also stops Ollama.
+`run.ps1` / `run.bat` keep WSL alive, wait for Ollama to respond, then start Streamlit.
+Options: `.\run.ps1 -Model qwen2.5:7b` for a different model, `-Distro <name>` if your WSL
+distribution is not `Ubuntu-22.04` (list them with `wsl -l -v`).
+
+### 5. Use it
+
+1. Open <http://localhost:8501> (it usually opens automatically).
+2. Enter a ticker (e.g. `AAPL`, `MSFT`, `JPM`) and pick a timeframe.
+3. Browse the Technical, Fundamental, Sentiment, ML and Consensus tabs.
+4. Open **🧠 LLM Analyst** and click **Generate investment memo**. On a laptop CPU this takes
+   about 1–2 minutes with `llama3.2`.
+5. Stop the app with **Ctrl+C** in the terminal.
+
+The first run downloads FinBERT (~440 MB) from Hugging Face automatically.
+
+### Troubleshooting
+
+| Problem | Fix |
+|---|---|
+| "Yahoo Finance is rate-limiting requests" / "No price data" | Yahoo throttles or is briefly down. Wait a minute, then press **R** in the browser to rerun. Data is cached for 5 minutes. |
+| "Ollama is not running at http://localhost:11434" | Start Ollama. With WSL, launch via `run.ps1` / `run.bat` instead of `streamlit run`. |
+| "Model 'llama3.2' not found" | Run `ollama pull llama3.2` (inside WSL if Ollama lives there). |
+| Memo takes several minutes | Expected on CPU. Use `llama3.2` (fastest) rather than a 7B+ model. |
+| Sentiment tab shows "synthetic demo headlines" | No live news was available (no NewsAPI key and Yahoo news unreachable). Demo headlines are excluded from the consensus vote. |
+| `.\run.ps1` opens Notepad or "Select an app" | You are in Command Prompt; use `run.bat`, or run `.\run.ps1` from PowerShell. |
+| PowerShell says running scripts is disabled | `powershell -ExecutionPolicy Bypass -File .\run.ps1` |
 
 ### Configuration (environment variables)
 
