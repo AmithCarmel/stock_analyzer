@@ -58,6 +58,28 @@ agent     agent       agent         agent          model agent
 - **Technicals**: RSI(14), MACD, SMA 20/50, Bollinger Bands, candlestick charts.
 - **Screener mode**: run all agents across a watch-list with filters.
 
+## Project structure
+
+```
+app.py                  Entry point: page setup, sidebar, routing
+agents/
+  market_data.py        Cached Yahoo Finance price history shared by all agents
+  price_agent.py        Price, daily change, volume status
+  technical_agent.py    RSI, MACD, SMA 20/50, Bollinger Bands
+  fundamental_agent.py  Valuation, profitability, balance-sheet health
+  sentiment_agent.py    FinBERT headline sentiment
+  ml_agent.py           Rule-based momentum model
+  llm_agent.py          LLM analyst: prompt, guardrails, fact-check, Ollama/Claude backends
+ui/
+  theme.py              Colours, CSS and chart styling
+  icons.py              SVG line icons
+  components.py         Cards, tables, badges, memo layout
+  charts.py             Plotly figures
+  views.py              Single-stock and screener pages
+.streamlit/config.toml  Dark theme
+run.ps1 / run.bat       Launchers that keep WSL (and Ollama) running
+```
+
 ## Run it locally
 
 ### Prerequisites
@@ -125,7 +147,7 @@ distribution is not `Ubuntu-22.04` (list them with `wsl -l -v`).
 1. Open <http://localhost:8501> (it usually opens automatically).
 2. Enter a ticker (e.g. `AAPL`, `MSFT`, `JPM`) and pick a timeframe.
 3. Browse the Technical, Fundamental, Sentiment, ML and Consensus tabs.
-4. Open **🧠 LLM Analyst** and click **Generate investment memo**. On a laptop CPU this takes
+4. Open the **LLM analyst** tab and click **Generate investment memo**. On a laptop CPU this takes
    about 1–2 minutes with `llama3.2`.
 5. Stop the app with **Ctrl+C** in the terminal.
 

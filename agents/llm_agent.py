@@ -1,16 +1,4 @@
-"""LLM Analyst Agent.
-
-Backends (choose with the LLM_BACKEND environment variable):
-  - "ollama" (default): a free, open-source model running locally via Ollama.
-                        No API key; data never leaves the machine.
-  - "claude":           Claude via the Anthropic API (needs credentials).
-
-Takes the outputs of the five quantitative agents (price, technical,
-fundamental, sentiment, ML) and asks an LLM to reason over them like a
-buy-side equity analyst. The model must answer in a fixed Pydantic schema
-(structured outputs), so the dashboard can render the memo without having to
-parse free text.
-"""
+"""LLM analyst agent: turns the five quant agents' outputs into a structured investment memo."""
 
 import json
 import os
@@ -85,11 +73,7 @@ def _num(x, digits=2):
 
 
 def build_snapshot(symbol, price, technical, fundamental, sentiment, ml):
-    """Reduce the agents' outputs to a compact, JSON-serializable dict.
-
-    Raw arrays and DataFrames are dropped; only the latest values the LLM needs
-    are kept, which keeps the prompt small and cheap.
-    """
+    """Keep only the latest scalar values the model needs; arrays and DataFrames are dropped."""
     rsi_series = technical.get("rsi")
     latest_rsi = _num(rsi_series[-1]) if rsi_series is not None and len(rsi_series) else None
 
@@ -141,8 +125,7 @@ def build_snapshot(symbol, price, technical, fundamental, sentiment, ml):
             "is_demo_data": sentiment.get("is_demo", False),
             "model": sentiment.get("model"),
             "news_source": sentiment.get("news_source"),
-            # Synthetic headlines are never shown to the LLM: a small model will quote
-            # them as facts even when told not to, so the rule is enforced in code.
+            # Demo headlines are withheld entirely; small models quote them even when told not to.
             "top_headlines": (
                 "withheld: demo data" if sentiment.get("is_demo") else
                 [{"title": h.get("title"), "score": _num(h.get("sentiment"), 2)} for h in headlines[:8]]
@@ -158,12 +141,7 @@ def build_snapshot(symbol, price, technical, fundamental, sentiment, ml):
 
 
 def derive_facts(snap: dict) -> list:
-    """Interpret the raw numbers in code, so a small LLM does not have to.
-
-    Small models often get comparisons wrong (e.g. calling RSI 52 "overbought");
-    doing the comparison deterministically and handing over the conclusion
-    removes that whole class of error.
-    """
+    """Interpret indicators in code; small models get numeric comparisons wrong."""
     t, f, p, m = snap["technical_agent"], snap["fundamental_agent"], snap["price_agent"], snap["ml_agent"]
     facts = []
 
@@ -218,8 +196,7 @@ def derive_facts(snap: dict) -> list:
     return facts
 
 
-# Numbers a memo may legitimately use without them appearing in the data:
-# indicator thresholds and window lengths referenced in the prompt or facts.
+# Indicator thresholds and window lengths the memo may cite without them being in the data.
 _ALLOWED_CONSTANTS = {0, 1, 1.5, 2, 9, 12, 14, 20, 26, 30, 50, 52, 70, 100}
 _NUM_RE = re.compile(r"(?<![A-Za-z_\d.])-?\d[\d,]*(?:\.\d+)?")
 
@@ -244,12 +221,7 @@ def _collect_numbers(obj, out):
 
 
 def find_unsupported_numbers(memo: "InvestmentMemo", snapshot: dict) -> list:
-    """Fact-check: return numbers in the memo that appear nowhere in the input.
-
-    A cheap hallucination detector. A number passes if it matches an input
-    value within rounding tolerance (also allowing percent/ratio scaling),
-    or is a standard indicator threshold.
-    """
+    """Return numbers in the memo that do not appear anywhere in the input."""
     source = []
     _collect_numbers(snapshot, source)
     texts = [memo.summary, *memo.bull_case, *memo.bear_case, *memo.key_risks,
@@ -276,8 +248,7 @@ def find_unsupported_numbers(memo: "InvestmentMemo", snapshot: dict) -> list:
     return flagged
 
 
-# Minimum/maximum items per list section. Enforced by Ollama's constrained
-# decoding (via the JSON schema) and re-checked in code for every backend.
+# Item limits per section: enforced by Ollama's JSON schema and re-checked for every backend.
 SECTION_LIMITS = {"bull_case": (2, 4), "bear_case": (2, 4), "key_risks": (2, 4),
                   "agent_conflicts": (1, 3), "data_quality_notes": (0, 3)}
 
@@ -310,11 +281,7 @@ def agent_votes(snapshot: dict) -> dict:
 
 
 def apply_conviction_guardrail(memo: "InvestmentMemo", snapshot: dict) -> "InvestmentMemo":
-    """Cap conviction by how many agents actually agree with the recommendation.
-
-    HIGH needs >= 80% agreement, MEDIUM >= 50%; otherwise LOW. Conviction is
-    only ever lowered, and the memo says so, so the adjustment is transparent.
-    """
+    """Cap conviction by agent agreement (HIGH >= 80%, MEDIUM >= 50%); only ever lowers it."""
     votes = agent_votes(snapshot)
     if not votes:
         return memo
@@ -331,9 +298,21 @@ def apply_conviction_guardrail(memo: "InvestmentMemo", snapshot: dict) -> "Inves
     return memo
 
 
-# ── Backends ────────────────────────────────────────────────────────────────
-# Each backend takes (system, user) prompts and returns
-# {'ok': True, 'memo': InvestmentMemo, 'model': str, 'usage': {...}} or {'ok': False, 'error': str}.
+_AGENT_NAMES = {"price": "price agent", "technical": "technical agent", "fundamental": "fundamental agent",
+                "sentiment": "sentiment agent", "ml": "momentum model"}
+_AGENT_KEY_RE = re.compile(r"\b(price|technical|fundamental|sentiment|ml)_agent\b", re.IGNORECASE)
+
+
+def humanize_agent_names(memo: "InvestmentMemo") -> "InvestmentMemo":
+    """Replace JSON keys the model echoes (e.g. "ml_agent") with readable names."""
+    fix = lambda t: _AGENT_KEY_RE.sub(lambda m: _AGENT_NAMES[m.group(1).lower()], t)
+    return memo.model_copy(update={
+        "summary": fix(memo.summary),
+        **{name: [fix(item) for item in getattr(memo, name)] for name in SECTION_LIMITS},
+    })
+
+
+# Backends return {'ok', 'memo', 'model', 'usage'} on success or {'ok': False, 'error'}.
 
 class OllamaBackend:
     """Local open-source LLM served by Ollama (https://ollama.com). Free, offline."""
@@ -351,7 +330,6 @@ class OllamaBackend:
                 {"role": "user", "content": user},
             ],
             "stream": False,
-            # Constrained decoding: Ollama forces the output to match this JSON schema.
             "format": memo_json_schema(),
             "options": {
                 "temperature": 0.2,
@@ -452,7 +430,7 @@ class LLMAnalystAgent:
 
     @property
     def backend(self):
-        # Created lazily so the rest of the dashboard works even if the LLM is unavailable.
+        # Created lazily so the dashboard still works when the LLM is unavailable.
         if self._backend is None:
             self._backend = BACKENDS[self.backend_name]()
         return self._backend
@@ -482,6 +460,6 @@ class LLMAnalystAgent:
         if result.get("ok"):
             # Fact-check the model's own text before the guardrail appends its note.
             result["unsupported_numbers"] = find_unsupported_numbers(result["memo"], snapshot)
-            result["memo"] = apply_conviction_guardrail(result["memo"], snapshot)
+            result["memo"] = humanize_agent_names(apply_conviction_guardrail(result["memo"], snapshot))
             result["missing_sections"] = missing_sections(result["memo"])
         return result

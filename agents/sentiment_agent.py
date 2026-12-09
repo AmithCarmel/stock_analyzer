@@ -1,24 +1,4 @@
-"""Sentiment Analysis Agent.
-
-Scores news headlines with FinBERT (ProsusAI/finbert), a BERT model fine-tuned
-on financial news (Financial PhraseBank). Compared with TextBlob's general
-word-list scoring, it recognises finance-specific negative/positive events
-("plunges after accounting irregularities": FinBERT -0.94, TextBlob 0.00) and
-keeps routine disclosures neutral.
-
-Known limitation: like most headline classifiers it keys on surface words, so
-comparative phrasing such as "fell less than feared" or "cuts losses" can be
-scored negative. The LLM analyst agent reads the headlines too and can
-correct for this.
-
-News sources, tried in order:
-  1. NewsAPI (if a key is configured)
-  2. Yahoo Finance via yfinance (free, no key)
-  3. Clearly-labelled demo headlines (last resort; flagged with is_demo=True)
-
-If FinBERT can't be loaded (e.g. torch not installed), it falls back to
-TextBlob and reports which model was used.
-"""
+"""News sentiment with FinBERT. Sources: NewsAPI (if keyed), then Yahoo Finance, then labelled demo headlines."""
 
 import random
 from datetime import datetime, timedelta
@@ -51,7 +31,7 @@ DEMO_HEADLINES = {
     ]
 }
 
-_finbert = None          # loaded once per process (model is ~440 MB)
+_finbert = None  # ~440 MB, loaded once per process
 _finbert_error = None
 
 
@@ -60,13 +40,11 @@ def _load_finbert():
     if _finbert is None and _finbert_error is None:
         try:
             import torch
-            # Streamlit's file watcher inspects every module's __path__; torch.classes
-            # has a dynamic one that raises a noisy (harmless) error. Give it a plain list.
+            # Stops Streamlit's file watcher from tripping over torch.classes' dynamic __path__.
             torch.classes.__path__ = []
             from transformers import pipeline
-            # top_k=None returns probabilities for all three labels
             _finbert = pipeline("text-classification", model=FINBERT_MODEL, top_k=None)
-        except Exception as e:  # torch/transformers missing, no internet on first download, etc.
+        except Exception as e:
             _finbert_error = str(e)
     return _finbert
 
@@ -76,7 +54,6 @@ class SentimentAgent:
         self.name = "Sentiment Analysis Agent"
         self.api_key = news_api_key
 
-    # ── Scoring ────────────────────────────────────────────────────────────
     def _score(self, texts):
         """Return (scores in [-1, 1], model_name). Score = P(positive) - P(negative)."""
         model = _load_finbert()
@@ -91,7 +68,6 @@ class SentimentAgent:
         from textblob import TextBlob
         return [TextBlob(t).sentiment.polarity for t in texts], "TextBlob (FinBERT unavailable)"
 
-    # ── Main entry point ───────────────────────────────────────────────────
     def analyze(self, symbol):
         articles, news_source = self._fetch_newsapi(symbol), "NewsAPI"
         if not articles:
@@ -118,7 +94,7 @@ class SentimentAgent:
         else:             label, signal = "Neutral",  "HOLD"
 
         if is_demo:
-            # Synthetic headlines carry no information; don't let them vote.
+            # Synthetic headlines carry no information, so they never vote.
             signal = "HOLD"
 
         processed.sort(key=lambda x: abs(x['sentiment']), reverse=True)
@@ -140,7 +116,6 @@ class SentimentAgent:
             }
         }
 
-    # ── News sources ───────────────────────────────────────────────────────
     def _fetch_newsapi(self, symbol):
         if not self.api_key or self.api_key == "YOUR_NEWS_API_KEY":
             return []
@@ -171,7 +146,7 @@ class SentimentAgent:
 
         articles = []
         for it in items or []:
-            c = it.get('content') or it  # newer yfinance nests under 'content'; older is flat
+            c = it.get('content') or it  # newer yfinance nests articles under 'content'
             title = c.get('title')
             if not title:
                 continue

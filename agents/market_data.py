@@ -1,10 +1,4 @@
-"""Shared, cached price-history fetcher for all agents.
-
-Before this, the price, technical and ML agents each downloaded the same
-6-month history separately, on every Streamlit rerun. That burst of requests
-gets throttled by Yahoo Finance. Here each ticker is fetched once and reused
-for CACHE_SECONDS, with retries and backoff when Yahoo rate-limits.
-"""
+"""Cached Yahoo Finance price history shared by all agents, with retry on rate limits."""
 
 import threading
 import time
@@ -18,7 +12,7 @@ FETCH_PERIOD  = "6mo"
 CACHE_SECONDS = 300
 RETRIES       = 3
 
-_cache = {}                 # symbol -> (fetched_at, DataFrame)
+_cache = {}  # symbol -> (fetched_at, DataFrame)
 _lock = threading.Lock()
 
 
@@ -72,7 +66,7 @@ def get_history(symbol: str) -> pd.DataFrame:
             if attempt < RETRIES - 1:
                 time.sleep(2 * (attempt + 1))   # 2s, 4s backoff
 
-        if hit:  # serve stale data rather than fail
+        if hit:  # stale data beats an error page
             return hit[1].copy()
 
     if isinstance(last_err, YFRateLimitError):

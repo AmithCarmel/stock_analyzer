@@ -11,16 +11,10 @@ def _f(info, key):
 
 
 class FundamentalAgent:
-    """Agent for fundamental analysis"""
-
     def __init__(self):
         self.name = "Fundamental Analysis Agent"
 
     def analyze(self, symbol):
-        """
-        Perform fundamental analysis
-        Returns: dict with fundamental metrics
-        """
         try:
             stock = yf.Ticker(symbol)
             info = stock.info

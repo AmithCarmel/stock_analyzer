@@ -34,7 +34,7 @@ class TechnicalAgent:
         df = hist.copy()
         close = df['Close'].astype(float)
 
-        # ── Indicators (calculated on full 6-month data) ──────────────────
+        # Indicators use the full 6-month history so the early values are valid.
         df['SMA_20'] = close.rolling(20).mean()
         df['SMA_50'] = close.rolling(min(50, len(df))).mean()
         df['EMA_12'] = close.ewm(span=12, adjust=False).mean()
@@ -60,7 +60,6 @@ class TechnicalAgent:
         if df.empty:
             raise ValueError("Not enough data after indicator calculation")
 
-        # ── Signals (from latest values, before trimming) ─────────────────
         cur_price = float(df['Close'].iloc[-1])
         cur_rsi   = float(df['RSI'].iloc[-1])
         cur_macd  = float(df['MACD'].iloc[-1])
@@ -84,7 +83,7 @@ class TechnicalAgent:
         elif score < -30: overall = "SELL"
         else:             overall = "HOLD"
 
-        # ── Trim to display window AFTER calculating indicators ────────────
+        # Trim to the display window only after the indicators are computed.
         n = DISPLAY_DAYS.get(timeframe, 90)
         df = df.tail(n)
 
