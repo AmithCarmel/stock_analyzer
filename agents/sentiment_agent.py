@@ -59,6 +59,10 @@ def _load_finbert():
     global _finbert, _finbert_error
     if _finbert is None and _finbert_error is None:
         try:
+            import torch
+            # Streamlit's file watcher inspects every module's __path__; torch.classes
+            # has a dynamic one that raises a noisy (harmless) error. Give it a plain list.
+            torch.classes.__path__ = []
             from transformers import pipeline
             # top_k=None returns probabilities for all three labels
             _finbert = pipeline("text-classification", model=FINBERT_MODEL, top_k=None)
